@@ -43,6 +43,7 @@ CORRECTION_MARKERS = (
     "oops", "sorry", "no wait", "make that", "change that to", "i meant",
     "actually", "no no", "wait", "matlab", "nahi",
 )
+TERMINAL_WORDS = {"please", "thanks", "thank", "it", "kya", "milega", "hai", "chahiye"}
 
 ONES = {
     "zero": 0, "one": 1, "two": 2, "three": 3, "four": 4, "five": 5,
@@ -164,6 +165,8 @@ class Agent:
         self.candidates = []
         self.current_commit = None
         self.last_key = None
+        self.stable_candidate = None
+        self.stable_count = 0
 
     def _normalised_text(self, text):
         text = text.lower().replace("₹", " rs ").replace("-", " ").replace("'", "")
@@ -314,10 +317,23 @@ class Agent:
         known = sum(value is not None for value in self.filters.values())
         unique = len([item for item in ranked if item[0] == top_score]) == 1
         strong_margin = (top_score - second_score) >= 3.0
-        # Early commits stay disabled until final-answer parsing is validated
-        # against the evaluator.  A wrong commit costs more than a missed
-        # earliness opportunity, so this gate is deliberately conservative.
-        if False and unique and strong_margin and known >= 5 and not self._is_correction(normal):
+        if len(candidates) == 1 and top["product_id"] == self.stable_candidate:
+            self.stable_count += 1
+        elif len(candidates) == 1:
+            self.stable_candidate = top["product_id"]
+            self.stable_count = 1
+        else:
+            self.stable_candidate = None
+            self.stable_count = 0
+
+        # A wrong commit costs more than a missed earliness opportunity.  This
+        # gate therefore requires a strict singleton result, repeated stability,
+        # several official constraints, and a natural terminal cue.
+        terminal = self.words[-1].lower().strip(".,?!") in TERMINAL_WORDS
+        recent_text = " ".join(self.words[-4:])
+        if (unique and strong_margin and len(candidates) == 1
+                and self.stable_count >= 2 and known >= 4
+                and terminal and not self._is_correction(recent_text)):
             return {"commit": top["product_id"], "filters": dict(self.filters), "confidence": 0.98}
         return {"filters": dict(self.filters), "confidence": 0.5 if len(candidates) == 1 else 0.2}
 
