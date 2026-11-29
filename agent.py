@@ -36,7 +36,7 @@ HINDI_WORDS = {
 
 SIZE_ALIASES = {
     "extra small": "XS", "x small": "XS", "small": "S", "medium": "M", "med": "M",
-    "large": "L", "extra large": "XL", "x large": "XL", "double xl": "XXL", "2xl": "XXL",
+    "large": "L", "extra large": "XL", "x large": "XL", "double xl": "XXL", "xxl": "XXL", "2xl": "XXL",
 }
 
 CORRECTION_MARKERS = (
@@ -128,7 +128,7 @@ def parse_amount(text):
     words = tokens(budget_text)
     value, used = word_number(words[:6])
     if used:
-        values.append(value)
+        return value
     # Hindi commerce phrases explicitly present in the supplied development set.
     # The first amount after a budget marker is the budget.  Later numbers are
     # commonly sizes or conversational details.
@@ -166,7 +166,7 @@ class Agent:
         self.last_key = None
 
     def _normalised_text(self, text):
-        text = text.lower().replace("₹", " rs ").replace("-", " ")
+        text = text.lower().replace("₹", " rs ").replace("-", " ").replace("'", "")
         for source, target in sorted({**ALIASES, **HINDI_WORDS}.items(), key=lambda x: len(x[0]), reverse=True):
             if target:
                 text = re.sub(rf"\b{re.escape(source)}\b", target, text)
@@ -190,13 +190,32 @@ class Agent:
         return None
 
     def _find_size(self, text):
+        if re.search(r"\bdas\s+number\b", text):
+            return "10"
+        number_words = {"six": "6", "seven": "7", "eight": "8", "nine": "9", "ten": "10",
+                        "eleven": "11"}
+        correction_size = re.findall(
+            r"(?:actually|oops|sorry|i meant|change that to|make that)\s+(?:size\s+)?([a-z0-9]+)", text
+        )
+        if correction_size:
+            value = number_words.get(correction_size[-1], correction_size[-1]).upper()
+            if value.lower() in self.vocab["size"]:
+                return value
         found = []
         for alias, canonical in self.size_aliases.items():
             for match in re.finditer(rf"(?<![a-z0-9]){re.escape(alias)}(?![a-z0-9])", text):
                 found.append((match.end(), len(alias), canonical))
-        for match in re.finditer(r"(?<![a-z0-9])(xxl|2xl|xl|xs|l|m|s)(?![a-z0-9])", text):
+        for match in re.finditer(r"(?<![a-z0-9])(xxl|2xl|xl|xs)(?![a-z0-9])", text):
             canonical = "XXL" if match.group(1) == "2xl" else match.group(1).upper()
             found.append((match.end(), len(match.group(1)), canonical))
+        for match in re.finditer(r"(?<![a-z0-9])([sml])\s+size\b", text):
+            found.append((match.end(), 1, match.group(1).upper()))
+        for match in re.finditer(r"\b(?:size|uk|waist)\s+([a-z0-9]+)", text):
+            value = {"one": "1", "two": "2", "three": "3", "four": "4", "five": "5",
+                     "six": "6", "seven": "7", "eight": "8", "nine": "9", "ten": "10",
+                     "eleven": "11"}.get(match.group(1), match.group(1)).upper()
+            if value.lower() in self.vocab["size"]:
+                found.append((match.end(), len(match.group(1)), value))
         if found:
             return max(found)[2]
         size_words = {"one": "1", "two": "2", "three": "3", "four": "4", "five": "5",
@@ -246,7 +265,7 @@ class Agent:
 
     def _search(self):
         query, filters = self._query_and_filters()
-        if not filters:
+        if len(filters) < 2:
             self.candidates = []
             return self.candidates
         key = (query, tuple(sorted(filters.items())))
